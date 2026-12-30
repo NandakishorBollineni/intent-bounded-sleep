@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Intent-Bounded Deep Sleep — simulation</title>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #121b2e; --line: #24304a; --text: #e6edf7;
+    --muted: #93a3bd; --gold: #f5c542; --teal: #4fd1c5; --red: #ff6b6b; --green: #57d38c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 Inter, -apple-system, Segoe UI, Helvetica, Arial, sans-serif; }
+  header { padding: 22px 28px 10px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0 0 4px; font-size: 21px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; max-width: 900px; }
+  .banner { margin: 12px 28px 0; padding: 9px 13px; border: 1px solid #3a3320;
+    background: #1d1a10; color: #f0d9a0; border-radius: 8px; font-size: 13px; }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 18px; padding: 18px 28px 40px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  input[type=range] { width: 100%; }
+  .val { color: var(--text); font-variant-numeric: tabular-nums; }
+  button { margin-top: 14px; width: 100%; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid #2f3d5c; background: #1b2740; color: var(--text); font-size: 14px; cursor: pointer; }
+  button:hover { background: #223052; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .kpi { background: #0e1626; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .kpi .n { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .kpi .l { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  canvas { width: 100%; height: 210px; display: block; margin-top: 14px;
+    background: #0e1626; border: 1px solid var(--line); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
+  .ok { color: var(--green); }
+  .no { color: var(--red); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--muted); }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Intent-Bounded Deep Sleep</h1>
+  <div class="sub">An AI planner proposes how deeply each carrier may sleep. A deterministic verifier can refuse the plan. Nothing reaches the network unless it passes. This page runs a synthetic multi-cell model in your browser.</div>
+</header>
+<div class="banner">Simulation, not a live network. Energy and capacity figures are stated assumptions, not measurements from any operator.</div>
+
+<main>
+  <section class="panel">
+    <h2>Controls</h2>
+    <label>Days simulated <span class="val" id="daysVal">7</span></label>
+    <input id="days" type="range" min="1" max="30" value="7" />
+    <label>Forecast uncertainty <span class="val" id="uncVal">18%</span></label>
+    <input id="unc" type="range" min="0" max="60" value="18" />
+    <label>Emergency attaches <span class="val" id="emVal">0.2%</span></label>
+    <input id="em" type="range" min="0" max="20" value="2" />
+    <label><input id="verifier" type="checkbox" checked /> Verifier gate on</label>
+    <label><input id="schedule" type="checkbox" /> Use fixed schedule instead of the planner</label>
+    <button id="runBtn">Run simulation</button>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--muted)"></span>always on</span>
+      <span><span class="dot" style="background:var(--gold)"></span>fixed schedule</span>
+      <span><span class="dot" style="background:var(--teal)"></span>verifier-gated</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="panel">
+      <h2>Result</h2>
+      <div class="kpis">
+        <div class="kpi"><div class="n" id="kSaved">—</div><div class="l">energy saved vs always-on</div></div>
+        <div class="kpi"><div class="n" id="kRefused">—</div><div class="l">plans refused by verifier</div></div>
+        <div class="kpi"><div class="n" id="kBreach">—</div><div class="l">accessibility breaches</div></div>
+        <div class="kpi"><div class="n" id="kDecisions">—</div><div class="l">decisions taken</div></div>
+      </div>
+      <canvas id="chart" width="1200" height="420"></canvas>
+    </div>
+
+    <div class="panel" style="margin-top:18px">
+      <h2>Decision trace — where the verifier says no</h2>
+      <table>
+        <thead><tr><th>Hour</th><th>Proposed depths (36 cells × carriers)</th><th>Verdict</th><th>Applied</th><th>Reason</th></tr></thead>
+        <tbody id="trace"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---- simulation core (same logic as sim.js) ----
+const CELLS = 12, CARRIERS = 3, STEPS_PER_DAY = 96;
+const DEPTH = [
+  { name: "none", energy: 1.0, capacity: 1.0 },
+  { name: "light", energy: 0.72, capacity: 0.85 },
+  { name: "deep", energy: 0.45, capacity: 0.55 },
+  { name: "capacity-off", energy: 0.22, capacity: 0.2 },
+];
+const INTENT = { minCapacityRatio: 0.9, emergencyReserve: 0.15 };
+let UNCERTAINTY = 0.18;
+let EMERGENCY_RATE = 0.002;
+
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+function dailyLoad(cell, carrier, step, rand) {
+  const hour = (step / STEPS_PER_DAY) * 24;
+  const peak = Math.exp(-Math.pow(hour - 20, 2) / 8);
+  const morning = 0.55 * Math.exp(-Math.pow(hour - 9, 2) / 6);
+  const base = 0.12 + peak + morning;
+  const cellBias = 0.65 + 0.7 * ((cell * 7 + carrier * 3) % 11) / 10;
+  return Math.max(0, base * cellBias * (0.85 + 0.3 * rand()));
+}
+function forecast(load) {
+  const spread = UNCERTAINTY * load + 0.05;
+  return { lo: Math.max(0, load - spread), hi: load + spread };
+}
+function plan(fs) {
+  return fs.map((f) => {
+    let chosen = 0;
+    for (let d = 0; d < DEPTH.length; d++) {
+      if (DEPTH[d].capacity >= f.hi * INTENT.minCapacityRatio) chosen = d; else break;
+    }
+    return chosen;
+  });
+}
+function verify(p, fs, emergencyActive) {
+  const reasons = [];
+  p.forEach((d, k) => {
+    const f = fs[k];
+    const cell = Math.floor(k / CARRIERS) + 1;
+    const carrier = (k % CARRIERS) + 1;
+    if (DEPTH[d].capacity < f.hi * INTENT.minCapacityRatio) {
+      reasons.push({ cell, carrier, code: "CAPACITY_BELOW_INTERVAL_UPPER_BOUND",
+        detail: "depth " + DEPTH[d].name + " keeps " + DEPTH[d].capacity.toFixed(2) + " capacity, the forecast interval needs " + (f.hi * INTENT.minCapacityRatio).toFixed(2) });
+    }
+    if (emergencyActive && d > 1) {
+      reasons.push({ cell, carrier, code: "EMERGENCY_RESERVE", detail: "depth " + DEPTH[d].name + " is below the emergency reserve" });
+    }
+  });
+  return { ok: reasons.length === 0, reasons };
+}
+
+function run(opts) {
+  const rand = rng(opts.seed || 42);
+  let alwaysOn = 0, controlled = 0, decisions = 0, refusals = 0, breaches = 0;
+  const perStep = [], trace = [];
+  for (let day = 0; day < opts.days; day++) {
+    for (let step = 0; step < STEPS_PER_DAY; step++) {
+      const emergencyActive = rand() < EMERGENCY_RATE;
+      const loads = [], fs = [];
+      for (let c = 0; c < CELLS; c++) for (let k = 0; k < CARRIERS; k++) {
+        const l = dailyLoad(c, k, step, rand); loads.push(l); fs.push(forecast(l));
+      }
+      alwaysOn += loads.length * DEPTH[0].energy;
+      const hour = (step / STEPS_PER_DAY) * 24;
+      const proposed = opts.schedule ? loads.map(() => ((hour < 6 || hour > 23) ? 2 : 0)) : plan(fs);
+      const verdict = opts.verifier ? verify(proposed, fs, emergencyActive) : { ok: true, reasons: [] };
+      decisions++;
+      if (!verdict.ok) refusals++;
+      const applied = verdict.ok ? proposed : proposed.map((d) => Math.max(0, d - 1));
+      let stepEnergy = 0, stepBreach = false;
+      applied.forEach((d, i) => { stepEnergy += DEPTH[d].energy; if (loads[i] > DEPTH[d].capacity * 3.0) stepBreach = true; });
+      controlled += stepEnergy;
+      if (stepBreach) breaches++;
+      perStep.push({ always: loads.length * DEPTH[0].energy, controlled: stepEnergy, hour: hour + day * 24 });
+      if (verdict.ok === false && trace.length < 12) {
+        const summarise = (arr) => {
+          const counts = {};
+          arr.forEach((d) => { counts[DEPTH[d].name] = (counts[DEPTH[d].name] || 0) + 1; });
+          return Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + " x" + v).join(", ");
+        };
+        trace.push({ hour: hour.toFixed(2), proposed: summarise(proposed), applied: summarise(applied), reason: verdict.reasons[0] });
+      }
+    }
+  }
+  return { alwaysOn, controlled, decisions, refusals, breaches, perStep, trace };
+}
+
+// ---- rendering ----
+const $ = (id) => document.getElementById(id);
+function drawChart(series) {
+  const c = $("chart"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height, pad = 34;
+  ctx.clearRect(0, 0, W, H);
+  const n = series.length;
+  const maxY = Math.max(...series.map((s) => s.always)) * 1.05;
+  const x = (i) => pad + (i / (n - 1)) * (W - pad * 2);
+  const y = (v) => H - pad - (v / maxY) * (H - pad * 2);
+  ctx.strokeStyle = "#24304a"; ctx.lineWidth = 1;
+  for (let g = 0; g <= 4; g++) { const yy = pad + (g / 4) * (H - pad * 2); ctx.beginPath(); ctx.moveTo(pad, yy); ctx.lineTo(W - pad, yy); ctx.stroke(); }
+  const line = (key, color, w) => {
+    ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = w;
+    series.forEach((s, i) => { i ? ctx.lineTo(x(i), y(s[key])) : ctx.moveTo(x(i), y(s[key])); });
+    ctx.stroke();
+  };
+  line("always", "#93a3bd", 1.2);
+  line("controlled", "#4fd1c5", 1.8);
+  ctx.fillStyle = "#93a3bd"; ctx.font = "16px Inter, sans-serif";
+  ctx.fillText("energy draw per 15-min step", pad, 22);
+}
+
+function render(res, opts) {
+  const savedPct = ((res.alwaysOn - res.controlled) / res.alwaysOn) * 100;
+  $("kSaved").textContent = savedPct.toFixed(1) + "%";
+  $("kRefused").textContent = res.refusals.toLocaleString();
+  $("kBreach").textContent = res.breaches.toLocaleString();
+  $("kDecisions").textContent = res.decisions.toLocaleString();
+  drawChart(res.perStep);
+  const tbody = $("trace");
+  tbody.innerHTML = "";
+  if (!res.trace.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="mono">No refusals in this run. Switch the verifier off, or raise forecast uncertainty, to see the gate act.</td></tr>';
+  } else {
+    res.trace.forEach((t) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = '<td class="mono">' + t.hour + '</td>' +
+        '<td class="mono">' + t.proposed + '</td>' +
+        '<td class="no">refused</td>' +
+        '<td class="mono">' + t.applied + '</td>' +
+        '<td class="mono">' + t.reason.code + ' — cell ' + t.reason.cell + ', carrier ' + t.reason.carrier + ': ' + t.reason.detail + '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+}
+
+function currentOpts() {
+  UNCERTAINTY = +$("unc").value / 100;
+  EMERGENCY_RATE = +$("em").value / 1000;
+  return { days: +$("days").value, verifier: $("verifier").checked, schedule: $("schedule").checked, seed: 42 };
+}
+function refresh() {
+  $("daysVal").textContent = $("days").value;
+  $("uncVal").textContent = $("unc").value + "%";
+  $("emVal").textContent = ($("em").value / 10).toFixed(1) + "%";
+  render(run(currentOpts()));
+}
+["days", "unc", "em", "verifier", "schedule"].forEach((id) => $(id).addEventListener("input", refresh));
+$("runBtn").addEventListener("click", refresh);
+refresh();
+</script>
+</body>
+</html>
